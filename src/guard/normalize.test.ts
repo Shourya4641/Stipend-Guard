@@ -71,3 +71,40 @@ test("two token transfers in one transaction -> unrecognized", () => {
   );
   assert.equal(r.kind, "unrecognized");
 });
+
+test("CCD transfer with tag Transferred -> transferred, asset CCD", () => {
+  const r = normalizeStatus(
+    finalized({
+      ...base,
+      transactionType: "transfer",
+      transfer: {
+        tag: "Transferred",
+        to: { address: MERCHANT },
+        amount: { microCcdAmount: 1000n },
+      },
+    }),
+  );
+  assert.deepEqual(r, {
+    kind: "transferred",
+    sender: AGENT,
+    sponsor: SPONSOR,
+    recipient: MERCHANT,
+    amount: 1000n,
+    asset: "CCD",
+  });
+});
+
+test("CCD transfer whose tag is NOT Transferred -> unrecognized", () => {
+  const r = normalizeStatus(
+    finalized({
+      ...base,
+      transactionType: "transfer",
+      transfer: {
+        tag: "SomethingElse",
+        to: { address: MERCHANT },
+        amount: { microCcdAmount: 1000n },
+      },
+    }),
+  );
+  assert.equal(r.kind, "unrecognized");
+});

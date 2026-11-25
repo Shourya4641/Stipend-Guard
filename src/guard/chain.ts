@@ -1,10 +1,18 @@
 /**
- * Every finalized-state read Guard makes goes through here. Both facts come from ONE finalized block hash.
+ * Every finalized-state read Guard makes goes through here.
+ *
+ * Both facts in readFinalizedFacts come from ONE finalized block hash.
+ * Reading them separately, each defaulting to "latest finalized", could mix
+ * a stale nonce with a newer time and wrongly classify a landed payment as
+ * expired.
  */
 import {
   AccountAddress,
   BlockHash,
   TransactionHash,
+  TransactionEventTag,
+  TransactionKindString,
+  TransactionSummaryType,
 } from "@concordium/web-sdk";
 import {
   ConcordiumGRPCNodeClient,
@@ -15,13 +23,13 @@ import type { OnChainOutcome } from "../shared/verify";
 export type FinalizedFacts = {
   /** The finalized block both facts were read at. Kept for logs and the ledger. */
   blockHash: BlockHash.Type;
-  /** The account's next nonce at that block. */
+  /** The account's next nonce at that block: the "display" in the ticket picture. */
   finalNext: bigint;
-  /** That block's timestamp, unix seconds. */
+  /** That block's timestamp, unix seconds. Chain time, not our clock. */
   finalizedTime: bigint;
 };
 
-/** Only the calls the reader makes, so a test can pass a three-method stub. */
+/** Only the calls Guard makes, so a test can pass a small stub. */
 export type NodeClient = Pick<
   ConcordiumGRPCNodeClient,
   | "getConsensusStatus"
@@ -38,42 +46,9 @@ export function createNodeClient(
   return new ConcordiumGRPCNodeClient(host, port, credentials.createSsl());
 }
 
-export function createChainReader(client: NodeClient) {
-  return {
-    async readFinalizedFacts(
-      account: AccountAddress.Type,
-    ): Promise<FinalizedFacts> {
-      // ONE hash, fetched once. Everything below is read AT this block.
-      const { lastFinalizedBlock } = await client.getConsensusStatus();
-
-      // Parallel is safe: both calls are pinned to the same hash, so
-      // finalization moving on while they run cannot change their answers.
-      const [block, info] = await Promise.all([
-        client.getBlockInfo(lastFinalizedBlock),
-        client.getAccountInfo(account, lastFinalizedBlock),
-      ]);
-
-      return {
-        blockHash: lastFinalizedBlock,
-        finalNext: info.accountNonce.value,
-        finalizedTime: BigInt(Math.floor(block.blockSlotTime.getTime() / 1000)),
-      };
-    },
-
-    /** Look up a reported hash. An infrastructure error THROWS.
-     *  Unknown-hash behaviour is still unverified: see the task. */
-    async readOutcome(hash: string): Promise<OnChainOutcome> {
-      const status = await client.getBlockItemStatus(
-        TransactionHash.fromHexString(hash),
-      );
-      return normalizeStatus(status);
-    },
-  };
-}
-
 /**
  * Pure: turns a getBlockItemStatus result into the simple shape verifyLanded
- * reads. Field names copied from the real testnet output.
+ * reads. Field names copied from real testnet output (Step 0 / read-tx probe).
  * `any` is confined to this one function, where we leave the SDK's types.
  */
 export function normalizeStatus(status: any): OnChainOutcome {
@@ -81,7 +56,7 @@ export function normalizeStatus(status: any): OnChainOutcome {
   if (status?.status !== "finalized") return { kind: "not-finalized" };
 
   const s = status.outcome?.summary;
-  if (s?.type !== "accountTransaction") {
+  if (s?.type !== TransactionSummaryType.AccountTransaction) {
     return { kind: "unrecognized", reason: "not an account transaction" };
   }
 
@@ -89,7 +64,7 @@ export function normalizeStatus(status: any): OnChainOutcome {
   const sponsor: string | undefined = s.sponsor?.sponsor?.address;
 
   switch (s.transactionType) {
-    case "failed":
+    case TransactionKindString.Failed:
       return {
         kind: "rejected",
         sender,
@@ -97,9 +72,9 @@ export function normalizeStatus(status: any): OnChainOutcome {
         rejectTag: String(s.rejectReason?.tag),
       };
 
-    case "tokenUpdate": {
+    case TransactionKindString.TokenUpdate: {
       const transfers = (s.events ?? []).filter(
-        (e: any) => e.tag === "TokenTransfer",
+        (e: any) => e.tag === TransactionEventTag.TokenTransfer,
       );
       // Guard only ever signs ONE transfer. Anything else is not our payment.
       if (transfers.length !== 1) {
@@ -119,7 +94,14 @@ export function normalizeStatus(status: any): OnChainOutcome {
       };
     }
 
-    case "transfer":
+    case TransactionKindString.Transfer:
+      // Bad shape first, return early. No silent fall-through into default.
+      if (s.transfer?.tag !== TransactionEventTag.Transferred) {
+        return {
+          kind: "unrecognized",
+          reason: `transfer tag ${s.transfer?.tag}`,
+        };
+      }
       return {
         kind: "transferred",
         sender,
@@ -135,4 +117,40 @@ export function normalizeStatus(status: any): OnChainOutcome {
         reason: `transaction type ${s.transactionType}`,
       };
   }
+}
+
+export function createChainReader(client: NodeClient) {
+  return {
+    async readFinalizedFacts(
+      account: AccountAddress.Type,
+    ): Promise<FinalizedFacts> {
+      // ONE hash, fetched once. Everything below is read AT this block.
+      const { lastFinalizedBlock } = await client.getConsensusStatus();
+
+      // Parallel only for speed. Correctness comes from the shared hash.
+      const [block, info] = await Promise.all([
+        client.getBlockInfo(lastFinalizedBlock),
+        client.getAccountInfo(account, lastFinalizedBlock),
+      ]);
+
+      return {
+        blockHash: lastFinalizedBlock,
+        finalNext: info.accountNonce.value,
+        finalizedTime: BigInt(Math.floor(block.blockSlotTime.getTime() / 1000)),
+      };
+    },
+
+    /**
+     * Look up a reported hash (an untrusted hint from the agent).
+     * Any error currently THROWS. Known gap: NOT_FOUND is an ANSWER (a bad
+     * receipt), not an accident, and will be handled when verifyLanded is
+     * reworked on top of the ledger.
+     */
+    async readOutcome(hash: string): Promise<OnChainOutcome> {
+      const status = await client.getBlockItemStatus(
+        TransactionHash.fromHexString(hash),
+      );
+      return normalizeStatus(status);
+    },
+  };
 }
