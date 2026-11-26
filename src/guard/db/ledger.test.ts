@@ -194,20 +194,29 @@ describe("spentSince", () => {
         createdAt: inside,
         txHash: state === "confirmed" ? "h1" : null,
       });
-      assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 1000n);
+      assert.equal(
+        await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+        1000n,
+      );
     });
   }
 
   for (const state of ["expired", "failed"] as const) {
     test(`'${state}' does NOT count`, async () => {
       await seed({ state, createdAt: inside });
-      assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 0n);
+      assert.equal(
+        await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+        0n,
+      );
     });
   }
 
   test("DANGEROUS DIRECTION: pending counts, so a stalled payment is never free", async () => {
     await seed({ state: "pending", createdAt: inside, amount: 5000n });
-    assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 5000n);
+    assert.equal(
+      await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+      5000n,
+    );
   });
 
   test("another agent's spend is not counted", async () => {
@@ -217,12 +226,18 @@ describe("spentSince", () => {
       txHash: "h1",
       createdAt: inside,
     });
-    assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 0n);
+    assert.equal(
+      await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+      0n,
+    );
   });
 
   test("boundary: created EXACTLY at the window start -> counted", async () => {
     await seed({ state: "confirmed", txHash: "h1", createdAt: since });
-    assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 1000n);
+    assert.equal(
+      await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+      1000n,
+    );
   });
 
   test("created just BEFORE the window -> not counted", async () => {
@@ -231,11 +246,17 @@ describe("spentSince", () => {
       txHash: "h1",
       createdAt: new Date(since.getTime() - 1),
     });
-    assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 0n);
+    assert.equal(
+      await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+      0n,
+    );
   });
 
   test("no rows -> 0n, not null", async () => {
-    assert.equal(await ledger.spentSince(NETWORK, "nobody", since), 0n);
+    assert.equal(
+      await ledger.spentSince(NETWORK, "nobody", "hh-WRNT", since),
+      0n,
+    );
   });
 
   test("several rows add up", async () => {
@@ -259,6 +280,23 @@ describe("spentSince", () => {
       createdAt: inside,
       amount: 400n,
     });
-    assert.equal(await ledger.spentSince(NETWORK, "agent-1", since), 3900n);
+    assert.equal(
+      await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+      3900n,
+    );
+  });
+
+  test("another ASSET's spend is not counted", async () => {
+    await seed({
+      asset: "CCD",
+      state: "confirmed",
+      txHash: "h1",
+      createdAt: inside,
+      amount: 1_000_000n,
+    });
+    assert.equal(
+      await ledger.spentSince(NETWORK, "agent-1", "hh-WRNT", since),
+      0n,
+    );
   });
 });

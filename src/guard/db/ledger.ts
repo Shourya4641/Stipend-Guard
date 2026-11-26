@@ -131,6 +131,7 @@ export function createLedger(db: LedgerDb) {
     async spentSince(
       network: string,
       sender: string,
+      asset: string,
       since: Date,
     ): Promise<bigint> {
       const [row] = await db
@@ -145,6 +146,7 @@ export function createLedger(db: LedgerDb) {
           and(
             eq(payments.network, network),
             eq(payments.sender, sender),
+            eq(payments.asset, asset),
             gte(payments.createdAt, since),
             inArray(payments.state, [...SPENT_STATES]),
           ),
