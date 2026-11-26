@@ -20,3 +20,18 @@ export const PAYMENT_STATES = Object.values(PaymentState) as [
   PaymentState,
   ...PaymentState[],
 ];
+
+/**
+ * States whose amount counts against the owner's spend window.
+ *   pending           might land          → count
+ *   confirmed         moved               → count
+ *   landed_unverified our nonce was used  → count (unproven, so assume spent)
+ *   foreign           key leaked          → count (and freeze the agent)
+ *   expired / failed  proven not to move  → don't count
+ */
+export const SPENT_STATES: readonly PaymentState[] = [
+  PaymentState.Pending,
+  PaymentState.Confirmed,
+  PaymentState.LandedUnverified,
+  PaymentState.Foreign,
+];
