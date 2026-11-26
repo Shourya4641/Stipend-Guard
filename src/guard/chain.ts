@@ -13,6 +13,7 @@ import {
   TransactionEventTag,
   TransactionKindString,
   TransactionSummaryType,
+  TokenId,
 } from "@concordium/web-sdk";
 import {
   ConcordiumGRPCNodeClient,
@@ -36,6 +37,7 @@ export type NodeClient = Pick<
   | "getBlockInfo"
   | "getAccountInfo"
   | "getBlockItemStatus"
+  | "getTokenInfo"
 >;
 
 /** The real client. TLS is required by the testnet node. */
@@ -151,6 +153,12 @@ export function createChainReader(client: NodeClient) {
         TransactionHash.fromHexString(hash),
       );
       return normalizeStatus(status);
+    },
+
+    /** PLT decimals from the CHAIN, never from the 402. */
+    async tokenDecimals(asset: string): Promise<number> {
+      const info = await client.getTokenInfo(TokenId.fromString(asset));
+      return info.state.decimals;
     },
   };
 }

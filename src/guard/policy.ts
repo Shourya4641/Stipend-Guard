@@ -65,7 +65,7 @@ export function windowStart(mandate: Mandate, nowSeconds: bigint): Date {
 export function decide(
   payment: PaymentRequest,
   mandate: Mandate,
-  spentInWindow: bigint, // THIS asset only, from ledger.spentSince(..., asset, ...)
+  spentInWindow: bigint, 
   nowSeconds: bigint,
 ): Decision {
   // ── Is this letter even about this payment? Checked before any amount.
