@@ -38,7 +38,7 @@ export type FinalState = Exclude<PaymentState, "pending">;
 /**
  * Which constraint a unique violation hit, or undefined if it wasn't one.
  */
-function uniqueViolation(err: unknown): string | undefined {
+export function uniqueViolation(err: unknown): string | undefined {
   const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
   if (cause?.code !== "23505") return undefined;
   return String(cause.message).match(/payments_[a-z_]+_uq/)?.[0];
