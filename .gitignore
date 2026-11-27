@@ -7,3 +7,7 @@ node_modules
 *.export
 
 .agent-state.json
+
+tools.json
+
+FINDINGS.md
