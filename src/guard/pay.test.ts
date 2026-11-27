@@ -162,7 +162,7 @@ describe("pay: settling the previous payment (step 3)", () => {
   test("previous LANDED, receipt NOT_FOUND -> landed_unverified + invalid-receipt flag", async () => {
     await seed({ nonce: 7n, state: "pending" });
     facts.finalNext = 8n;
-    await service().pay({ terms, previousReceipt: H }); // H not in outcomes -> NOT_FOUND
+    await service().pay({ terms, previousReceipt: H }); 
     const [old] = await rows();
     assert.equal(old!.state, "landed_unverified");
     assert.equal(old!.invalidReceipt, true);

@@ -1,0 +1,7 @@
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: guard
+      POSTGRES_DB: guard
+    ports: ["5432:5432"]

@@ -1,0 +1,13 @@
+[
+  {
+    "version": 1,
+    "owner": "3Y7Doqc3JMtc6AQghCowG59hSBUQAB5LZPDkL4aoiijPa4w4xe",
+    "agent": "486fknhrFMxo6W6T65asdAmgVUqGBds49JpqZwPxZFt79z32V9",
+    "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27",
+    "validUntil": "1798000000",
+    "windowSeconds": "3600",
+    "assets": [
+      { "asset": "hh-WRNT", "maxPerPayment": "2000", "windowCap": "5000" }
+    ]
+  }
+]
