@@ -2,8 +2,6 @@
  * One-off operator tool: registers an agent in CIS-8004 (testnet), sent BY the
  * agent's own account, so `register` sets agentWallet = that account.
  * Two-pass: register with no URI now; build and pin the Agent Card afterwards.
- *
- *   npx tsx src/tools/register-agent.ts ./486f….export
  */
 import fs from "fs";
 import {

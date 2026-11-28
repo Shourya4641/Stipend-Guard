@@ -1,0 +1,76 @@
+{
+  "name": "Stipend Guard Agent",
+  "description": "An AI buying agent that cannot sign payments on its own. Every x402 payment it makes is checked and signed by Stipend Guard, only within a spending mandate signed by its identity-verified owner, and every payment is recorded in an auditable ledger.",
+  "url": "https://gist.githubusercontent.com/Shourya4641/3e1fb8d7504527424850c045ffcdad10/raw/guard-agent.json",
+  "version": "1.0.0",
+  "defaultInputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "defaultOutputModes": [
+    "text/markdown",
+    "application/json"
+  ],
+  "authentication": {
+    "schemes": []
+  },
+  "skills": [
+    {
+      "id": "x402-pay",
+      "name": "Pay for APIs via x402",
+      "description": "Buys data and API access with sponsored x402 payments in CCD or protocol-level tokens. The facilitator pays the network fee.",
+      "tags": [
+        "x402",
+        "payments",
+        "concordium"
+      ]
+    },
+    {
+      "id": "mandate-limited-spending",
+      "name": "Owner-mandated spending",
+      "description": "Each payment must fit per-payment and per-window caps in a mandate signed by the agent's owner. Refused payments are explained, never bypassed.",
+      "tags": [
+        "mandate",
+        "spend-limits",
+        "accountability"
+      ]
+    }
+  ],
+  "capabilities": {
+    "streaming": false,
+    "pushNotifications": false,
+    "extensions": [
+      {
+        "uri": "https://docs.concordium.com/a2a-extensions/concordium-badge/v1",
+        "description": "Verified by Concordium badge — on-chain agent identity in a CIS-8004 registry",
+        "required": false,
+        "params": {
+          "tokenAddress": "ccd:4221332d34e1694168c2a0c0b3fd0f27/cis-2:JyP9U3BXncULfCD3cgxTN",
+          "owner": {
+            "account": "ccd:4221332d34e1694168c2a0c0b3fd0f27:486fknhrFMxo6W6T65asdAmgVUqGBds49JpqZwPxZFt79z32V9"
+          },
+          "agentWallet": "ccd:4221332d34e1694168c2a0c0b3fd0f27:486fknhrFMxo6W6T65asdAmgVUqGBds49JpqZwPxZFt79z32V9",
+          "contracts": {
+            "cis8004": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0",
+            "cis8": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12801.0"
+          },
+          "verify": "Resolve tokenAddress via CIS-8004 agent_of; confirm owner + status=Active + card SHA-256 == metadata_hash.",
+          "verification": {
+            "service": "Concordium Agent Registry",
+            "verifyUrl": "https://agent-registry-mcp.concordium.com/v1/badge-check/JyP9U3BXncULfCD3cgxTN",
+            "mcp": "https://agent-registry-mcp.concordium.com/mcp",
+            "docs": "https://docs.concordium.com/en/mainnet/technical-reference/agent-registry/concordium-badge.html"
+          }
+        }
+      }
+    ]
+  },
+  "documentationUrl": "https://gist.githubusercontent.com/Shourya4641/3e1fb8d7504527424850c045ffcdad10/raw/guard-agent.json",
+  "registrations": [
+    {
+      "agentId": 1544,
+      "agentRegistry": "ccd:4221332d34e1694168c2a0c0b3fd0f27:12802.0"
+    }
+  ],
+  "x402Support": true
+}
