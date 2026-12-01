@@ -13,6 +13,7 @@ import { loadGuardSigner } from "./signer";
 import { createMandateStore, loadMandates } from "./mandates";
 import { createPayService } from "./pay";
 import { createApp } from "./app";
+import { createPayeeChecker } from "./payee";
 
 dotenv.config();
 const config = loadConfig();
@@ -31,6 +32,10 @@ const { pay } = createPayService({
   signer,
   mandates,
   nowSeconds: () => BigInt(Math.floor(Date.now() / 1000)),
+  payees: createPayeeChecker({
+    mcpBase: "https://agent-registry-mcp.concordium.com",
+    network: "testnet",
+  }),
 });
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {

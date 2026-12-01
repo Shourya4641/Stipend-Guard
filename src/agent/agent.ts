@@ -66,6 +66,7 @@ const guardRes = await fetch(`${GUARD}/pay`, {
       feePayer: req.extra.feePayer,
       maxTimeoutSeconds: req.maxTimeoutSeconds,
       resourceUrl: required.resource?.url,
+      payeeBadge: req.extra?.agentBadge,
     },
     ...(lastReceipt && { previousReceipt: lastReceipt }),
   }),

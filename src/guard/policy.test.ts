@@ -12,6 +12,7 @@ const mandate: Mandate = {
   network: NET,
   validUntil: 2_000_000n,
   windowSeconds: 3600n,
+  payees: "any",
   assets: [
     { asset: "hh-WRNT", maxPerPayment: 1000n, windowCap: 5000n },
     { asset: "CCD", maxPerPayment: 100n, windowCap: 300n },

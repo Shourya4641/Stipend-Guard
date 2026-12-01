@@ -12,6 +12,7 @@ import {
 import { uniqueViolation, type Ledger } from "./db/ledger";
 import type { PaymentRow } from "./db/schema";
 import type { FinalizedFacts } from "./chain";
+import { PayeeChecker } from "./payee";
 
 export type PayDeps = {
   mandates: {
@@ -28,6 +29,7 @@ export type PayDeps = {
     address: string;
     sign(signable: ReturnType<typeof buildPayment>): Promise<unknown>;
   };
+  payees: PayeeChecker;
   nowSeconds: () => bigint;
 };
 
@@ -212,6 +214,12 @@ export function createPayService(deps: PayDeps) {
           decision.retryableLater,
           decision.detail,
         );
+
+      // 5b. The payee's identity, if the owner asked for it.
+      if (mandate.payees === "registered-only") {
+        const v = await deps.payees.check(terms.payTo, terms.payeeBadge);
+        if (!v.ok) return refuse(v.reason, v.retryableLater, v.detail);
+      }
 
       // 6. Build the UNSIGNED transaction with the finalized nonce and Guard's expiry.
       let expiry: bigint;

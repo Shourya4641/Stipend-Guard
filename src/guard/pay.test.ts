@@ -34,6 +34,7 @@ const mandate: Mandate = {
   network: NET,
   validUntil: NOW + 86_400n,
   windowSeconds: 3600n,
+  payees: "any",
   assets: [{ asset: "hh-WRNT", maxPerPayment: 2000n, windowCap: 5000n }],
 };
 const matching: OnChainOutcome = {
@@ -52,6 +53,7 @@ let facts: { blockHash: never; finalNext: bigint; finalizedTime: bigint };
 let outcomes: Record<string, OnChainOutcome>;
 let signCalls: number;
 let rowsAtSign: number;
+let payeeCalls: { payTo: string; badge?: string }[];
 
 before(async () => {
   client = new PGlite();
@@ -65,6 +67,7 @@ beforeEach(async () => {
   facts = { blockHash: {} as never, finalNext: 7n, finalizedTime: NOW };
   outcomes = {};
   signCalls = 0;
+  payeeCalls = [];
   rowsAtSign = -1;
 });
 
@@ -106,6 +109,12 @@ function service(over: Partial<PayDeps> = {}) {
       },
     },
     nowSeconds: () => NOW,
+    payees: {
+      check: async (payTo, badge) => {
+        payeeCalls.push({ payTo, badge });
+        return { ok: true, tokenId: 1586 };
+      },
+    },
     ...over,
   });
 }
@@ -162,7 +171,7 @@ describe("pay: settling the previous payment (step 3)", () => {
   test("previous LANDED, receipt NOT_FOUND -> landed_unverified + invalid-receipt flag", async () => {
     await seed({ nonce: 7n, state: "pending" });
     facts.finalNext = 8n;
-    await service().pay({ terms, previousReceipt: H }); 
+    await service().pay({ terms, previousReceipt: H });
     const [old] = await rows();
     assert.equal(old!.state, "landed_unverified");
     assert.equal(old!.invalidReceipt, true);
@@ -232,5 +241,41 @@ describe("pay: policy and failures", () => {
       service({ ledger: createLedger(deadDb as never) }).pay({ terms }),
     );
     assert.equal(signCalls, 0);
+  });
+});
+
+describe("pay: payee identity (step 5b)", () => {
+  const strict = { ...mandate, payees: "registered-only" as const };
+
+  test("registered-only + look-alike -> refused BEFORE recording or signing", async () => {
+    const r = await service({
+      mandates: { forAgent: async () => strict },
+      payees: {
+        check: async () => ({
+          ok: false,
+          reason: "payee_wallet_mismatch",
+          retryableLater: false,
+          detail: "x",
+        }),
+      },
+    }).pay({ terms: { ...terms, payeeBadge: "JyP9Uq9kuhRKWSBkjvnVn" } });
+    assert.equal(!r.ok && r.reason, "payee_wallet_mismatch");
+    assert.equal((await rows()).length, 0);
+    assert.equal(signCalls, 0);
+  });
+
+  test("registered-only + genuine seller -> checks THE SAME payTo it signs for, then pays", async () => {
+    const r = await service({ mandates: { forAgent: async () => strict } }).pay(
+      { terms: { ...terms, payeeBadge: "JyP9Uq9kuhRKWSBkjvnVn" } },
+    );
+    assert.equal(r.ok, true);
+    assert.deepEqual(payeeCalls, [
+      { payTo: terms.payTo, badge: "JyP9Uq9kuhRKWSBkjvnVn" },
+    ]);
+  });
+
+  test("payees 'any' -> the payee check is never called", async () => {
+    await service().pay({ terms }); // the default mandate has payees: "any"
+    assert.equal(payeeCalls.length, 0);
   });
 });

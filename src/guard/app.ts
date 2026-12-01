@@ -14,6 +14,7 @@ const bodySchema = z.object({
     feePayer: z.string().min(1),
     maxTimeoutSeconds: z.number().int().positive(),
     resourceUrl: z.string().optional(),
+    payeeBadge: z.string().optional(),
   }),
   previousReceipt: z
     .string()

@@ -31,6 +31,8 @@ export type PaymentTerms = {
   asset: string;
   feePayer: string;
   maxTimeoutSeconds: bigint;
+  /** The seller's claimed identity (402 extra.agentBadge). */
+  payeeBadge?: string;
   resourceUrl?: string;
 };
 

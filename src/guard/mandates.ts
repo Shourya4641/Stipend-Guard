@@ -13,6 +13,7 @@ const mandateSchema = z.object({
   network: z.string().min(1),
   validUntil: z.coerce.bigint(),
   windowSeconds: z.coerce.bigint(),
+  payees: z.enum(["registered-only", "any"]),
   assets: z
     .array(
       z.object({

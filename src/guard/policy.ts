@@ -18,6 +18,8 @@ export type Mandate = {
   validUntil: bigint; // unix seconds
   windowSeconds: bigint;
   assets: MandateAsset[];
+  /** Who may be paid. Required, no default: the OWNER decides. */
+  payees: "registered-only" | "any";
 };
 
 /** What the agent is asking Guard to pay. */
@@ -65,7 +67,7 @@ export function windowStart(mandate: Mandate, nowSeconds: bigint): Date {
 export function decide(
   payment: PaymentRequest,
   mandate: Mandate,
-  spentInWindow: bigint, 
+  spentInWindow: bigint,
   nowSeconds: bigint,
 ): Decision {
   // ── Is this letter even about this payment? Checked before any amount.
