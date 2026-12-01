@@ -63,6 +63,7 @@ export function intentFor(
   sender: string,
   nonce: bigint,
   expiry: bigint,
+  mandateSha256?: string,
 ): IntentInput {
   return {
     network: terms.network,
@@ -74,6 +75,7 @@ export function intentFor(
     amount: terms.amount,
     asset: terms.asset,
     resourceUrl: terms.resourceUrl,
+    mandateSha256,
   };
 }
 

@@ -6,7 +6,11 @@ const schema = z.object({
   AGENT_WALLET_EXPORT_PATH: z
     .string()
     .min(1, "Guard holds the agent key: path required"),
-  MANDATE_PATH: z.string().min(1, "no mandate means no limits: path required"),
+  GUARD_ID: z.string().default("stipend-guard-1"),
+  NETWORK: z.string().default("ccd:4221332d34e1694168c2a0c0b3fd0f27"),
+  OWNER_ADDRESS: z
+    .string()
+    .default("3Y7Doqc3JMtc6AQghCowG59hSBUQAB5LZPDkL4aoiijPa4w4xe"),
   GRPC_HOST: z.string().default("grpc.testnet.concordium.com"),
   GRPC_PORT: z.coerce.number().int().positive().default(20000),
   PORT: z.coerce.number().int().positive().default(3100),

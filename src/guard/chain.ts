@@ -14,6 +14,7 @@ import {
   TransactionKindString,
   TransactionSummaryType,
   TokenId,
+  verifyMessageSignature,
 } from "@concordium/web-sdk";
 import {
   ConcordiumGRPCNodeClient,
@@ -160,5 +161,25 @@ export function createChainReader(client: NodeClient) {
       const info = await client.getTokenInfo(TokenId.fromString(asset));
       return info.state.decimals;
     },
+  };
+}
+
+/**
+ * Checks a Concordium account-message signature against the signer's keys at the
+ * LAST FINALIZED block. (The digest includes the account address and 8 zero bytes,
+ * so a signed message can never double as a transaction.)
+ */
+export function createSignatureVerifier(client: NodeClient) {
+  return async (
+    message: string,
+    signature: Record<string, Record<string, string>>,
+    signer: string,
+  ) => {
+    const { lastFinalizedBlock } = await client.getConsensusStatus();
+    const info = await client.getAccountInfo(
+      AccountAddress.fromBase58(signer),
+      lastFinalizedBlock,
+    );
+    return verifyMessageSignature(message, signature as never, info);
   };
 }

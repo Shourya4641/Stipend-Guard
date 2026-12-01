@@ -19,6 +19,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { PAYMENT_STATES, PaymentState } from "../../shared/enums";
 
@@ -49,6 +50,8 @@ export const payments = pgTable(
     asset: text("asset").notNull(),
     /** What was bought, for the owner's statement. */
     resourceUrl: text("resource_url"),
+    /** sha256 of the owner-signed mandate text that allowed this payment. */
+    mandateSha256: text("mandate_sha256"),
 
     // ── what Guard concluded ─────────────────────────────────────────────
     state: text("state", { enum: PAYMENT_STATES })
@@ -98,3 +101,25 @@ export const payments = pgTable(
 
 export type PaymentRow = typeof payments.$inferSelect;
 export type NewPayment = typeof payments.$inferInsert;
+
+/**
+ * The latest ACCEPTED owner-signed mandate per (owner, agent, network).
+ * Only ever replaced by a HIGHER version: the replay guard lives in the WHERE of the upsert.
+ */
+export const mandates = pgTable(
+  "mandates",
+  {
+    owner: text("owner").notNull(),
+    agent: text("agent").notNull(),
+    network: text("network").notNull(),
+    version: bigint("version", { mode: "number" }).notNull(),
+    mandateSha256: text("mandate_sha256").notNull(),
+    /** The full envelope, verbatim: re-verified at startup, kept for audit. */
+    envelope: text("envelope").notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.owner, t.agent, t.network] })],
+);
+export type MandateRow = typeof mandates.$inferSelect;

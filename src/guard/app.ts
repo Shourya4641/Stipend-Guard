@@ -4,6 +4,9 @@
 import express from "express";
 import { z } from "zod";
 import type { PayService } from "./pay";
+import path from "path";
+import { fileURLToPath } from "url";
+import type { MandateService } from "./mandates";
 
 const bodySchema = z.object({
   terms: z.object({
@@ -22,7 +25,11 @@ const bodySchema = z.object({
     .optional(),
 });
 
-export function createApp(deps: { pay: PayService["pay"] }) {
+export function createApp(deps: {
+  pay: PayService["pay"];
+  mandates: MandateService;
+  defaultOwner: string;
+}) {
   const app = express();
   app.use(express.json());
 
@@ -49,6 +56,32 @@ export function createApp(deps: { pay: PayService["pay"] }) {
       next(err);
     }
   });
+
+  /** Accept an owner-signed mandate. Rejections are ANSWERS: 400 with the reason. */
+  app.post("/mandate", async (req, res, next) => {
+    try {
+      const r = await deps.mandates.accept(req.body);
+      res.status(r.ok ? 200 : 400).json(
+        r.ok
+          ? {
+              ok: true,
+              version: r.mandate.version,
+              sha256: r.sha256,
+              stored: r.stored,
+            }
+          : r,
+      );
+    } catch (err) {
+      next(err); // e.g. the node is down: an accident → 502
+    }
+  });
+
+  /** The owner's signing page, and the text it pre-fills. */
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  app.get("/owner", (_req, res) => res.sendFile(path.join(here, "owner.html")));
+  app.get("/owner/template", (_req, res) =>
+    res.type("text/plain").send(deps.mandates.template(deps.defaultOwner)),
+  );
 
   app.use(
     (

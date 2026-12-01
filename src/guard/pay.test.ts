@@ -87,7 +87,7 @@ const seed = (over: Partial<NewPayment>) =>
 
 function service(over: Partial<PayDeps> = {}) {
   return createPayService({
-    mandates: { forAgent: async () => mandate },
+    mandates: { forAgent: async () => ({ mandate, sha256: "m".repeat(64) }) },
     chain: {
       readFinalizedFacts: async () => facts,
       readOutcome: async (h) => {
@@ -128,6 +128,11 @@ describe("pay: the happy path", () => {
     const [row] = await rows();
     assert.equal(row!.state, "pending");
     assert.equal(row!.nonce, 7n);
+  });
+
+  test("every payment row records WHICH mandate allowed it", async () => {
+    await service().pay({ terms });
+    assert.equal((await rows())[0]!.mandateSha256, "m".repeat(64));
   });
 });
 
@@ -229,7 +234,7 @@ describe("pay: policy and failures", () => {
     const r = await service({
       mandates: { forAgent: async () => undefined },
     }).pay({ terms });
-    assert.equal(!r.ok && r.reason, "no_mandate");
+    assert.equal(!r.ok && r.reason, "no_valid_mandate");
   });
 
   test("ledger down -> THROWS (an accident); nothing signed", async () => {
@@ -249,7 +254,9 @@ describe("pay: payee identity (step 5b)", () => {
 
   test("registered-only + look-alike -> refused BEFORE recording or signing", async () => {
     const r = await service({
-      mandates: { forAgent: async () => strict },
+      mandates: {
+        forAgent: async () => ({ mandate: strict, sha256: "m".repeat(64) }),
+      },
       payees: {
         check: async () => ({
           ok: false,
@@ -265,9 +272,11 @@ describe("pay: payee identity (step 5b)", () => {
   });
 
   test("registered-only + genuine seller -> checks THE SAME payTo it signs for, then pays", async () => {
-    const r = await service({ mandates: { forAgent: async () => strict } }).pay(
-      { terms: { ...terms, payeeBadge: "JyP9Uq9kuhRKWSBkjvnVn" } },
-    );
+    const r = await service({
+      mandates: {
+        forAgent: async () => ({ mandate: strict, sha256: "m".repeat(64) }),
+      },
+    }).pay({ terms: { ...terms, payeeBadge: "JyP9Uq9kuhRKWSBkjvnVn" } });
     assert.equal(r.ok, true);
     assert.deepEqual(payeeCalls, [
       { payTo: terms.payTo, badge: "JyP9Uq9kuhRKWSBkjvnVn" },

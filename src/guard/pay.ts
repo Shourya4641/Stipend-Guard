@@ -16,7 +16,10 @@ import { PayeeChecker } from "./payee";
 
 export type PayDeps = {
   mandates: {
-    forAgent(network: string, agent: string): Promise<Mandate | undefined>;
+    forAgent(
+      network: string,
+      agent: string,
+    ): Promise<{ mandate: Mandate; sha256: string } | undefined>;
   };
   chain: {
     readFinalizedFacts(account: AccountAddress.Type): Promise<FinalizedFacts>;
@@ -168,14 +171,15 @@ export function createPayService(deps: PayDeps) {
       const agent = deps.signer.address;
       const sender = AccountAddress.fromBase58(agent);
 
-      // 1. The owner's mandate for this agent on this network.
-      const mandate = await deps.mandates.forAgent(terms.network, agent);
-      if (!mandate)
+      // 1. The owner-signed mandate. None accepted yet → refuse everything (Guard keeps running).
+      const active = await deps.mandates.forAgent(terms.network, agent);
+      if (!active)
         return refuse(
-          "no_mandate",
+          "no_valid_mandate",
           false,
-          "no mandate for this agent and network",
+          "no owner-signed mandate accepted yet",
         );
+      const { mandate } = active;
 
       // 2. Finalized facts: needed by step 3 AND for the nonce in step 6.
       const facts = await chain.readFinalizedFacts(sender);
@@ -241,7 +245,7 @@ export function createPayService(deps: PayDeps) {
 
       // 7. Record BEFORE signing. The database is the last word on races.
       const recorded = await ledger.recordIntent(
-        intentFor(terms, agent, facts.finalNext, expiry),
+        intentFor(terms, agent, facts.finalNext, expiry, active.sha256),
       );
       if (!recorded.ok) {
         return recorded.reason === "payment_in_flight"
