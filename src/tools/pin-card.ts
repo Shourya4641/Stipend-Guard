@@ -3,6 +3,8 @@
  * Sent by the agent account, which owns the NFT.
  */
 import { createHash } from "crypto";
+import fs from "fs";
+import { parseWallet } from "@concordium/web-sdk";
 import {
   builtSchema,
   MCP_BASE,
@@ -10,14 +12,14 @@ import {
   submitRegistryUpdate,
 } from "./registry-lib";
 
-const BADGE = "JyP9U3BXncULfCD3cgxTN";
-const AGENT = "486fknhrFMxo6W6T65asdAmgVUqGBds49JpqZwPxZFt79z32V9";
-const AGENT_URI =
-  "https://gist.githubusercontent.com/Shourya4641/3e1fb8d7504527424850c045ffcdad10/raw/guard-agent.json";
-
-const walletPath = process.argv[2];
-if (!walletPath)
-  throw new Error("usage: npx tsx src/tools/pin-card.ts <agent.export>");
+const [walletPath, BADGE, AGENT_URI] = process.argv.slice(2);
+if (!walletPath || !BADGE || !AGENT_URI) {
+  throw new Error(
+    "usage: npx tsx src/tools/pin-card.ts <account.export> <badge> <agent_uri>",
+  );
+}
+const AGENT: string = parseWallet(fs.readFileSync(walletPath, "utf8")).value
+  .address;
 
 // ── 1. Hash what is ACTUALLY hosted, right now. Never pin a hash from memory.
 const hosted = Buffer.from(await (await fetch(AGENT_URI)).arrayBuffer());
