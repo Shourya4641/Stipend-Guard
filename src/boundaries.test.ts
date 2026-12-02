@@ -8,11 +8,12 @@ const SRC = dirname(fileURLToPath(import.meta.url));
 
 const FORBIDDEN: Record<string, readonly string[]> = {
   // THE rule: the agent asks Guard to pay; it must never reach the key or the policy.
-  agent: ["guard", "tools", "harness"],
+  agent: ["guard", "seller", "tools", "harness"],
   // Guard is the trust boundary: it needs nobody else's internals.
-  guard: ["agent", "tools", "harness"],
+  guard: ["agent", "seller", "tools", "harness"],
+  seller: ["agent", "guard", "tools", "harness"], // holds an address, never a key
   // Everyone imports shared/, so one bad import there would leak to every role.
-  shared: ["agent", "guard", "tools", "harness"],
+  shared: ["agent", "guard", "seller", "tools", "harness"],
 };
 
 function sources(dir: string): string[] {
