@@ -134,6 +134,20 @@ describe("pay: the happy path", () => {
     await service().pay({ terms });
     assert.equal((await rows())[0]!.mandateSha256, "m".repeat(64));
   });
+
+  test("the trace tells the story in order: record comes BEFORE sign", async () => {
+    const r = await service().pay({ terms });
+    const steps = r.trace.map((t) => t.step);
+    assert.ok(steps.indexOf("record") < steps.indexOf("sign"));
+    assert.ok(r.trace.every((t) => t.ok));
+  });
+
+  test("a refusal's trace ends on the failing step", async () => {
+    const r = await service().pay({ terms: { ...terms, amount: 3000n } });
+    const last = r.trace.at(-1)!;
+    assert.equal(last.step, "policy");
+    assert.equal(last.ok, false);
+  });
 });
 
 describe("pay: settling the previous payment (step 3)", () => {

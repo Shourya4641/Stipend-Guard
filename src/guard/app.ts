@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { PayService } from "./pay";
 import path from "path";
 import { fileURLToPath } from "url";
+import { logMandate } from "./log";
 import type { MandateService } from "./mandates";
 
 const bodySchema = z.object({
@@ -62,6 +63,14 @@ export function createApp(deps: {
   app.post("/mandate", async (req, res, next) => {
     try {
       const r = await deps.mandates.accept(req.body);
+
+      logMandate(
+        r.ok,
+        r.ok
+          ? `ACCEPTED v${r.mandate.version} (${r.stored})`
+          : `REJECTED: ${r.reason}`,
+      );
+
       res.status(r.ok ? 200 : 400).json(
         r.ok
           ? {
@@ -93,7 +102,7 @@ export function createApp(deps: {
   app.get("/owner/statement", (_req, res) =>
     res.sendFile(path.join(here, "statement.html")),
   );
-  
+
   app.get("/owner/template", (_req, res) =>
     res.type("text/plain").send(deps.mandates.template(deps.defaultOwner)),
   );

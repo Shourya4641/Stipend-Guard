@@ -17,6 +17,8 @@ import { createPayeeChecker } from "./payee";
 import { createPayService } from "./pay";
 import { createStatement } from "./statement";
 import { createApp } from "./app";
+import { logDecision } from "./log";
+import type { DecisionRecord } from "./pay";
 
 dotenv.config();
 const config = loadConfig();
@@ -28,6 +30,7 @@ const nowSeconds = () => BigInt(Math.floor(Date.now() / 1000));
 const node = createNodeClient(config.GRPC_HOST, config.GRPC_PORT);
 const signer = loadGuardSigner(config.AGENT_WALLET_EXPORT_PATH);
 const mandateStore = createMandateStore(db as never);
+const decisions: DecisionRecord[] = [];
 
 const mandates = createMandateService({
   verifySignature: createSignatureVerifier(node),
@@ -46,6 +49,7 @@ const statement = createStatement({
   network: config.NETWORK,
   nowSeconds,
   explorer: "https://ccdexplorer.io/testnet",
+  decisions: () => decisions,
 });
 
 // Re-verify the stored mandate. Identical text is accepted again as "same".
@@ -72,6 +76,11 @@ const { pay } = createPayService({
     mcpBase: "https://agent-registry-mcp.concordium.com",
     network: "testnet",
   }),
+  onDecision: (d) => {
+    logDecision(d);
+    decisions.unshift(d);
+    decisions.splice(20);
+  },
   nowSeconds,
 });
 

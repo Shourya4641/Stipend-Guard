@@ -4,6 +4,7 @@
 import { windowStart } from "./policy";
 import type { Ledger } from "./db/ledger";
 import type { MandateService } from "./mandates";
+import type { DecisionRecord } from "./pay";
 
 export function createStatement(deps: {
   ledger: Ledger;
@@ -12,6 +13,7 @@ export function createStatement(deps: {
   network: string;
   nowSeconds: () => bigint;
   explorer: string; // e.g. https://ccdexplorer.io/testnet
+  decisions: () => DecisionRecord[];
 }) {
   return async function statement() {
     const active = await deps.mandates.forAgent(deps.network, deps.agent);
@@ -37,6 +39,7 @@ export function createStatement(deps: {
     return {
       agent: deps.agent,
       network: deps.network,
+      decisions: deps.decisions(),
       mandate: active
         ? {
             version: active.mandate.version,

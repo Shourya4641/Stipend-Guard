@@ -110,6 +110,33 @@
         background: rgba(139, 146, 163, 0.15);
         color: var(--dim);
       }
+      .decision {
+        border-top: 1px solid #1d2129;
+        padding: 0.6rem 0;
+      }
+      .decision:first-child {
+        border-top: none;
+      }
+      .trace {
+        margin: 0.35rem 0 0 0.2rem;
+        font-family: ui-monospace, monospace;
+        font-size: 0.78rem;
+        line-height: 1.6;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .no {
+        color: var(--risk);
+      }
+      .signed {
+        background: rgba(63, 185, 80, 0.15);
+        color: var(--ok);
+      }
+      .refused {
+        background: rgba(248, 81, 73, 0.15);
+        color: var(--risk);
+      }
       a {
         color: var(--accent);
       }
@@ -130,6 +157,10 @@
       <div class="panel">
         <h2>Spend window</h2>
         <div id="windows" class="dim">loading…</div>
+      </div>
+      <div class="panel">
+        <h2>Guard decisions (live: refusals included)</h2>
+        <div id="decisions" class="dim">loading…</div>
       </div>
       <div class="panel">
         <h2>Payments</h2>
@@ -185,6 +216,24 @@
                 })
                 .join("")
             : "—";
+
+          $("decisions").innerHTML = s.decisions.length
+            ? s.decisions
+                .map(
+                  (d) => `<div class="decision">
+          <span class="pill ${d.ok ? "signed" : "refused"}">${d.ok ? `SIGNED #${esc(d.paymentId)}` : `REFUSED: ${esc(d.reason)}`}</span>
+          <span class="mono"> ${esc(d.amount)} ${esc(d.asset)} → ${short(d.payTo)}</span>
+          <span class="dim"> · ${new Date(d.at).toLocaleTimeString()}</span>
+          <div class="trace">${d.trace
+            .map(
+              (t) =>
+                `<div><span class="${t.ok ? "ok" : "no"}">${t.ok ? "✓" : "✗"}</span> ${esc(t.step)}: ${esc(t.detail)}</div>`,
+            )
+            .join("")}</div>
+        </div>`,
+                )
+                .join("")
+            : "No decisions yet: run the agent.";
 
           $("payments").innerHTML = s.payments.length
             ? s.payments

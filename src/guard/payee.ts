@@ -139,7 +139,7 @@ export function createPayeeChecker(cfg: {
         if (!sameAccount(wallet, payTo)) {
           return refuse(
             "payee_wallet_mismatch",
-            `badge ${badge} belongs to wallet ${wallet}, but payTo is ${payTo}`,
+            `badge ${badge} belongs to ${wallet.slice(0, 8)}…, but payTo is ${payTo.slice(0, 8)}…`,
           );
         }
         return { ok: true, tokenId };

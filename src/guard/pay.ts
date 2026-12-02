@@ -1,3 +1,9 @@
+/**
+ * The /pay flow. ORDER IS A SAFETY PROPERTY:
+ *   1 mandate → 2 finalized facts → 3 settle previous → 4 spentSince → 5 decide
+ *   → 5b payee → 6 build → 7 recordIntent → 8 sign
+ *   decide BEFORE record: a refusal writes no row.  record BEFORE sign: no signature without a row.
+ */
 import { AccountAddress } from "@concordium/web-sdk";
 import { classify } from "../shared/classify";
 import { verifyLanded, type OnChainOutcome } from "../shared/verify";
@@ -12,7 +18,21 @@ import {
 import { uniqueViolation, type Ledger } from "./db/ledger";
 import type { PaymentRow } from "./db/schema";
 import type { FinalizedFacts } from "./chain";
-import { PayeeChecker } from "./payee";
+import type { PayeeChecker } from "./payee";
+
+export type TraceStep = { step: string; ok: boolean; detail: string };
+
+export type DecisionRecord = {
+  at: string;
+  payTo: string;
+  amount: string;
+  asset: string;
+  resourceUrl?: string;
+  ok: boolean;
+  paymentId?: string;
+  reason?: string;
+  trace: TraceStep[];
+};
 
 export type PayDeps = {
   mandates: {
@@ -27,22 +47,24 @@ export type PayDeps = {
     tokenDecimals(asset: string): Promise<number>;
   };
   ledger: Ledger;
-  /** Holds the agent's key. */
+  /** Holds the agent's key. The ONLY dependency that can sign. */
   signer: {
     address: string;
     sign(signable: ReturnType<typeof buildPayment>): Promise<unknown>;
   };
   payees: PayeeChecker;
   nowSeconds: () => bigint;
+  /** Optional: told about every decision (paid or refused). Logs and the live panel use it. */
+  onDecision?: (d: DecisionRecord) => void;
 };
 
 export type PayRequest = {
   terms: PaymentTerms;
-  /** The agent's receipt for its PREVIOUS payment. */
+  /** The agent's receipt for its PREVIOUS payment */
   previousReceipt?: string;
 };
 
-export type PayResult =
+export type PayOutcome =
   | { ok: true; paymentId: string; payload: unknown }
   | {
       ok: false;
@@ -51,23 +73,25 @@ export type PayResult =
       alarm?: true;
       detail?: string;
     };
+export type PayResult = PayOutcome & { trace: TraceStep[] };
+
+type Note = (step: string, ok: boolean, detail: string) => void;
 
 const refuse = (
   reason: string,
   retryableLater: boolean,
   detail?: string,
   alarm?: true,
-): PayResult => ({
+): PayOutcome => ({
   ok: false,
   reason,
   retryableLater,
   ...(detail && { detail }),
   ...(alarm && { alarm }),
 });
-
 const isNotFound = (err: unknown) =>
   (err as { code?: string })?.code === "NOT_FOUND";
-
+const short = (s: string, n = 10) => `${s.slice(0, n)}…`;
 const signedOf = (row: PaymentRow) => ({
   sender: row.sender,
   sponsor: row.sponsor,
@@ -79,63 +103,59 @@ const signedOf = (row: PaymentRow) => ({
 export function createPayService(deps: PayDeps) {
   const { ledger, chain } = deps;
 
-  /** The nonce LANDED. Use the receipt if it checks out; otherwise landed_unverified. */
+  /** Our nonce LANDED. Returns a one-line description for the trace. */
   async function resolveLanded(
     pending: PaymentRow,
     receipt?: string,
-  ): Promise<void> {
+  ): Promise<string> {
     if (!receipt) {
       await ledger.resolve(pending.id, "landed_unverified");
-      return;
+      return `#${pending.id} landed_unverified (no receipt)`;
     }
-
     let outcome: OnChainOutcome;
     try {
       outcome = await chain.readOutcome(receipt);
     } catch (err) {
-      if (isNotFound(err)) {
-        await ledger.resolve(pending.id, "landed_unverified", {
-          invalidReceipt: true,
-        });
-        return;
-      }
-      throw err; // the node is down: an accident
+      if (!isNotFound(err)) throw err; // the node is down: an accident
+      await ledger.resolve(pending.id, "landed_unverified", {
+        invalidReceipt: true,
+      });
+      return `#${pending.id} landed_unverified (receipt ${short(receipt)} not on chain)`;
     }
-
     const verdict = verifyLanded(signedOf(pending), outcome);
     try {
       if (verdict.state === "confirmed") {
         await ledger.resolve(pending.id, "confirmed", { txHash: receipt });
-      } else if (verdict.state === "failed") {
+        return `#${pending.id} confirmed on chain (${short(receipt)})`;
+      }
+      if (verdict.state === "failed") {
         await ledger.resolve(pending.id, "failed", {
           txHash: receipt,
           rejectTag: verdict.rejectTag,
         });
-      } else {
-        // A mismatch discredits the RECEIPT, not the chain: not proof of "foreign".
-        // True foreign detection comes with the verifyLanded rework.
-        await ledger.resolve(pending.id, "landed_unverified", {
-          invalidReceipt: true,
-        });
+        return `#${pending.id} failed on chain: ${verdict.rejectTag}`;
       }
+      // A mismatch discredits the RECEIPT, not the chain: not proof of "foreign".
+      await ledger.resolve(pending.id, "landed_unverified", {
+        invalidReceipt: true,
+      });
+      return `#${pending.id} landed_unverified (receipt didn't match what Guard signed)`;
     } catch (err) {
-      // That hash is already filed under another row: a replayed receipt (Option B's guard).
-      if (uniqueViolation(err) === "payments_tx_hash_uq") {
-        await ledger.resolve(pending.id, "landed_unverified", {
-          invalidReceipt: true,
-        });
-        return;
-      }
-      throw err;
+      if (uniqueViolation(err) !== "payments_tx_hash_uq") throw err;
+      await ledger.resolve(pending.id, "landed_unverified", {
+        invalidReceipt: true,
+      });
+      return `#${pending.id} landed_unverified (receipt already used by another payment)`;
     }
   }
 
-  /** Step 3. Returns a refusal if the agent must wait, or null once the slot is clear. */
+  /** Step 3. A refusal if the agent must wait, or null once the slot is clear. */
   async function settlePrevious(
     pending: PaymentRow,
     facts: FinalizedFacts,
+    note: Note,
     receipt?: string,
-  ): Promise<PayResult | null> {
+  ) {
     const state = classify({
       ourNonce: pending.nonce,
       finalNext: facts.finalNext,
@@ -144,12 +164,22 @@ export function createPayService(deps: PayDeps) {
     });
     switch (state) {
       case "pending":
+        note(
+          "previous",
+          false,
+          `#${pending.id} (nonce ${pending.nonce}) still in flight`,
+        );
         return refuse(
           "payment_in_flight",
           true,
           `nonce ${pending.nonce} is not final yet`,
         );
       case "inconsistent":
+        note(
+          "previous",
+          false,
+          `ALARM: ledger nonce ${pending.nonce} is ahead of chain ${facts.finalNext}`,
+        );
         return refuse(
           "guard_inconsistent",
           false,
@@ -158,9 +188,14 @@ export function createPayService(deps: PayDeps) {
         );
       case "expired":
         await ledger.resolve(pending.id, "expired");
+        note(
+          "previous",
+          true,
+          `#${pending.id} expired by chain time; nonce ${pending.nonce} is free again`,
+        );
         return null;
       case "landed":
-        await resolveLanded(pending, receipt);
+        note("previous", true, await resolveLanded(pending, receipt));
         return null;
     }
   }
@@ -168,30 +203,61 @@ export function createPayService(deps: PayDeps) {
   return {
     async pay(req: PayRequest): Promise<PayResult> {
       const { terms } = req;
+      const trace: TraceStep[] = [];
+      const note: Note = (step, ok, detail) => trace.push({ step, ok, detail });
+      const finish = (o: PayOutcome): PayResult => {
+        deps.onDecision?.({
+          at: new Date().toISOString(),
+          payTo: terms.payTo,
+          amount: terms.amount.toString(),
+          asset: terms.asset,
+          resourceUrl: terms.resourceUrl,
+          ok: o.ok,
+          ...(o.ok ? { paymentId: o.paymentId } : { reason: o.reason }),
+          trace,
+        });
+        return { ...o, trace };
+      };
+
       const agent = deps.signer.address;
       const sender = AccountAddress.fromBase58(agent);
 
-      // 1. The owner-signed mandate. None accepted yet → refuse everything (Guard keeps running).
+      // 1. The owner-signed mandate.
       const active = await deps.mandates.forAgent(terms.network, agent);
-      if (!active)
-        return refuse(
-          "no_valid_mandate",
-          false,
-          "no owner-signed mandate accepted yet",
+      if (!active) {
+        note("mandate", false, "no owner-signed mandate accepted yet");
+        return finish(
+          refuse(
+            "no_valid_mandate",
+            false,
+            "no owner-signed mandate accepted yet",
+          ),
         );
+      }
       const { mandate } = active;
+      note(
+        "mandate",
+        true,
+        `v${mandate.version} (${short(active.sha256)}), payees: ${mandate.payees}`,
+      );
 
-      // 2. Finalized facts: needed by step 3 AND for the nonce in step 6.
+      // 2. Finalized facts.
       const facts = await chain.readFinalizedFacts(sender);
+      note("chain", true, `finalized next nonce ${facts.finalNext}`);
 
-      // 3. Settle any previous payment first: its outcome changes the spend total and frees the nonce.
+      // 3. Settle the previous payment first.
       const pending = await ledger.pendingFor(terms.network, agent);
       if (pending) {
-        const wait = await settlePrevious(pending, facts, req.previousReceipt);
-        if (wait) return wait;
+        const wait = await settlePrevious(
+          pending,
+          facts,
+          note,
+          req.previousReceipt,
+        );
+        if (wait) return finish(wait);
       }
 
-      // 4. Spend in the window, for THIS asset.
+      // 4 + 5. Spend in the window, then the policy.
       const now = deps.nowSeconds();
       const spent = await ledger.spentSince(
         terms.network,
@@ -199,8 +265,6 @@ export function createPayService(deps: PayDeps) {
         terms.asset,
         windowStart(mandate, now),
       );
-
-      // 5. The policy.
       const decision = decide(
         {
           network: terms.network,
@@ -212,25 +276,41 @@ export function createPayService(deps: PayDeps) {
         spent,
         now,
       );
-      if (!decision.allowed)
-        return refuse(
-          decision.reason,
-          decision.retryableLater,
-          decision.detail,
+      if (!decision.allowed) {
+        note("policy", false, `${decision.reason}: ${decision.detail}`);
+        return finish(
+          refuse(decision.reason, decision.retryableLater, decision.detail),
         );
+      }
+      note(
+        "policy",
+        true,
+        `${terms.amount} ${terms.asset} ≤ ${decision.caps.maxPerPayment}/payment · window ${spent + terms.amount}/${decision.caps.windowCap}`,
+      );
 
       // 5b. The payee's identity, if the owner asked for it.
       if (mandate.payees === "registered-only") {
         const v = await deps.payees.check(terms.payTo, terms.payeeBadge);
-        if (!v.ok) return refuse(v.reason, v.retryableLater, v.detail);
+        if (!v.ok) {
+          note("payee", false, `${v.reason}: ${v.detail}`);
+          return finish(refuse(v.reason, v.retryableLater, v.detail));
+        }
+        note(
+          "payee",
+          true,
+          `badge ${terms.payeeBadge} = registered agent #${v.tokenId}; its wallet IS payTo`,
+        );
+      } else {
+        note("payee", true, "not checked (mandate allows any payee)");
       }
 
-      // 6. Build the UNSIGNED transaction with the finalized nonce and Guard's expiry.
+      // 6. Build the UNSIGNED transaction.
       let expiry: bigint;
       try {
         expiry = expiryFor(now, terms.maxTimeoutSeconds);
       } catch (err) {
-        return refuse("terms_unusable", false, (err as Error).message); // bad 402 terms: an answer
+        note("build", false, (err as Error).message);
+        return finish(refuse("terms_unusable", false, (err as Error).message));
       }
       const decimals = isCcd(terms.asset)
         ? undefined
@@ -242,29 +322,43 @@ export function createPayService(deps: PayDeps) {
         expiry,
         decimals,
       });
+      note(
+        "build",
+        true,
+        `nonce ${facts.finalNext}, expires in ${expiry - now}s`,
+      );
 
-      // 7. Record BEFORE signing. The database is the last word on races.
+      // 7. Record BEFORE signing.
       const recorded = await ledger.recordIntent(
         intentFor(terms, agent, facts.finalNext, expiry, active.sha256),
       );
       if (!recorded.ok) {
-        return recorded.reason === "payment_in_flight"
-          ? refuse(
-              "payment_in_flight",
-              true,
-              "another payment started at the same moment",
-            )
-          : refuse(
-              "nonce_in_use",
-              false,
-              `nonce ${facts.finalNext} already held by a live row`,
-              true,
-            );
+        note("record", false, recorded.reason);
+        return finish(
+          recorded.reason === "payment_in_flight"
+            ? refuse(
+                "payment_in_flight",
+                true,
+                "another payment started at the same moment",
+              )
+            : refuse(
+                "nonce_in_use",
+                false,
+                `nonce ${facts.finalNext} already held by a live row`,
+                true,
+              ),
+        );
       }
+      note("record", true, `intent #${recorded.row.id} written BEFORE signing`);
 
       // 8. Only now does a signature exist.
       const payload = await deps.signer.sign(signable);
-      return { ok: true, paymentId: recorded.row.id.toString(), payload };
+      note("sign", true, "signed by Guard: the agent never sees the key");
+      return finish({
+        ok: true,
+        paymentId: recorded.row.id.toString(),
+        payload,
+      });
     },
   };
 }
