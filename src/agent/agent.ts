@@ -11,7 +11,7 @@ import { x402Client, x402HTTPClient } from "@x402/fetch";
 dotenv.config();
 const SELLER = process.env.SELLER_URL ?? "http://localhost:4021/weather";
 const GUARD = process.env.GUARD_URL ?? "http://localhost:3100";
-const STATE = ".agent-state.json";
+const STATE = process.env.AGENT_STATE ?? ".agent-state.json";
 const EXPLORER = "https://ccdexplorer.io/testnet/transaction";
 
 const paint = (code: number) => (s: string) => `\x1b[${code}m${s}\x1b[0m`;

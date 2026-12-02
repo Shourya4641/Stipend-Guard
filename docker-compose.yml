@@ -1,7 +1,72 @@
+# Stipend Guard, locally:
+#   docker compose up --build                     # db + guard (:3100) + sellers (:4021, :4022)
+#   docker compose run --rm agent                 # agent buys from the real seller
+#   docker compose run --rm -e SELLER_URL=http://seller:4022/weather agent   # look-alike
+#   docker compose run --rm -e ABANDON=1 agent    # abandon a signed payment
+#
+# The agent's key reaches ONLY the guard container, as a read-only secret file.
+
 services:
   db:
     image: postgres:18
     environment:
       POSTGRES_PASSWORD: guard
       POSTGRES_DB: guard
-    ports: ["5432:5432"]
+    ports: ["5432:5432"] # also lets `npx tsx src/guard/server.ts` on the host use it
+    volumes:
+      - pgdata:/var/lib/postgresql # Postgres 18 image layout
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d guard"]
+      interval: 2s
+      retries: 15
+
+  guard:
+    build: .
+    init: true
+    command: ["node", "--import", "tsx", "src/guard/server.ts"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Overrides whatever .env says: inside compose the database is the `db` service,
+      # and the key is the mounted secret, never a path on the host.
+      DATABASE_URL: postgres://postgres:guard@db:5432/guard
+      AGENT_WALLET_EXPORT_PATH: /run/secrets/agent_wallet
+    secrets: [agent_wallet]
+    ports: ["3100:3100"] # owner pages: http://localhost:3100/owner
+    depends_on:
+      db:
+        condition: service_healthy
+
+  seller:
+    build: .
+    init: true
+    command: ["node", "--import", "tsx", "src/seller/server.ts"]
+    env_file:
+      - path: .env
+        required: false
+    ports: ["4021:4021", "4022:4022"]
+
+  agent:
+    build: .
+    init: true
+    command: ["node", "--import", "tsx", "src/agent/agent.ts"]
+    profiles: ["agent"] # not started by `up`; run it on demand
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      GUARD_URL: http://guard:3100
+      SELLER_URL: http://seller:4021/weather
+      AGENT_STATE: /state/agent-state.json
+    volumes:
+      - agentstate:/state
+    depends_on: [guard, seller]
+
+secrets:
+  agent_wallet:
+    file: ${AGENT_WALLET_FILE:-./secrets/agent.export}
+
+volumes:
+  pgdata:
+  agentstate:

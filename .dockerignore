@@ -1,0 +1,9 @@
+# Never send secrets or local state into a build context.
+.env
+.env.*
+!.env.example
+*.export
+secrets/
+.agent-state.json
+node_modules/
+.git/
