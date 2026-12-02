@@ -17,7 +17,7 @@ import { createPayeeChecker } from "./payee";
 import { createPayService } from "./pay";
 import { createStatement } from "./statement";
 import { createApp } from "./app";
-import { logDecision } from "./log";
+import { logDecision, logSettle } from "./log";
 import type { DecisionRecord } from "./pay";
 
 dotenv.config();
@@ -67,7 +67,7 @@ if (stored) {
   );
 }
 
-const { pay } = createPayService({
+const { pay, reportReceipt, reconcileOnce } = createPayService({
   ledger: createLedger(db as never),
   chain: createChainReader(node),
   signer,
@@ -82,10 +82,29 @@ const { pay } = createPayService({
     decisions.splice(20);
   },
   nowSeconds,
+  network: config.NETWORK,
 });
+
+// The reconciler. `running` stops passes from overlapping if one is slow.
+let running = false;
+const reconciler = setInterval(async () => {
+  if (running) return;
+  running = true;
+  try {
+    for (const line of await reconcileOnce()) logSettle("reconciler", line);
+  } catch (err) {
+    console.error(
+      "[guard] reconciler pass failed (will retry):",
+      (err as Error).message,
+    );
+  } finally {
+    running = false;
+  }
+}, 30_000);
 
 for (const sig of ["SIGINT", "SIGTERM"] as const) {
   process.once(sig, async () => {
+    clearInterval(reconciler);
     await close();
     process.exit(0);
   });
@@ -96,6 +115,7 @@ createApp({
   mandates,
   statement,
   defaultOwner: config.OWNER_ADDRESS,
+  reportReceipt,
 }).listen(config.PORT, () => {
   console.log(
     `[guard] listening on :${config.PORT}, signing for agent ${signer.address}`,

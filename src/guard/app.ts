@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { PayService } from "./pay";
 import path from "path";
 import { fileURLToPath } from "url";
-import { logMandate } from "./log";
+import { logMandate, logSettle } from "./log";
 import type { MandateService } from "./mandates";
 
 const bodySchema = z.object({
@@ -31,6 +31,7 @@ export function createApp(deps: {
   mandates: MandateService;
   defaultOwner: string;
   statement: () => Promise<unknown>;
+  reportReceipt: PayService["reportReceipt"];
 }) {
   const app = express();
   app.use(express.json());
@@ -106,6 +107,24 @@ export function createApp(deps: {
   app.get("/owner/template", (_req, res) =>
     res.type("text/plain").send(deps.mandates.template(deps.defaultOwner)),
   );
+
+  /** The agent reports its receipt right after settling. Guard verifies it on chain. */
+  app.post("/receipt", async (req, res, next) => {
+    const parsed = z
+      .object({ receipt: z.string().regex(/^[0-9a-f]{64}$/) })
+      .safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: "malformed_request" });
+      return;
+    }
+    try {
+      const r = await deps.reportReceipt(parsed.data.receipt);
+      logSettle("receipt", r.detail);
+      res.json(r);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   app.use(
     (

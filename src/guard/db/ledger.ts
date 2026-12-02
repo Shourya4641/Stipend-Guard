@@ -74,9 +74,6 @@ export function createLedger(db: LedgerDb) {
      * `state = 'pending'` is in the WHERE, so this is a compare-and-set:
      * true = you won; false = someone else already resolved it (or no such row),
      * and NOTHING was written, not even the extra fields.
-     *
-     * Known gap: a reused tx_hash would throw here (payments_tx_hash_uq). //!
-     * Handled when verifyLanded is wired to the ledger.
      */
     async resolve(
       id: bigint,

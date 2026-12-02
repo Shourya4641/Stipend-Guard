@@ -56,6 +56,8 @@ export type PayDeps = {
   nowSeconds: () => bigint;
   /** Optional: told about every decision (paid or refused). Logs and the live panel use it. */
   onDecision?: (d: DecisionRecord) => void;
+  /** The network this Guard serves (CAIP-2). */
+  network: string;
 };
 
 export type PayRequest = {
@@ -103,49 +105,71 @@ const signedOf = (row: PaymentRow) => ({
 export function createPayService(deps: PayDeps) {
   const { ledger, chain } = deps;
 
-  /** Our nonce LANDED. Returns a one-line description for the trace. */
+  /**
+   * Our nonce LANDED: resolve it using the receipt if it checks out.
+   */
   async function resolveLanded(
     pending: PaymentRow,
     receipt?: string,
   ): Promise<string> {
-    if (!receipt) {
-      await ledger.resolve(pending.id, "landed_unverified");
-      return `#${pending.id} landed_unverified (no receipt)`;
-    }
+    // Only the writer whose UPDATE matched `state = 'pending'` may describe the outcome.
+    const settle = async (
+      state: Parameters<Ledger["resolve"]>[1],
+      extras: Parameters<Ledger["resolve"]>[2],
+      said: string,
+    ) =>
+      (await ledger.resolve(pending.id, state, extras))
+        ? said
+        : `#${pending.id} already resolved by another writer`;
+
+    if (!receipt)
+      return settle(
+        "landed_unverified",
+        {},
+        `#${pending.id} landed_unverified (no receipt)`,
+      );
+
     let outcome: OnChainOutcome;
     try {
       outcome = await chain.readOutcome(receipt);
     } catch (err) {
       if (!isNotFound(err)) throw err; // the node is down: an accident
-      await ledger.resolve(pending.id, "landed_unverified", {
-        invalidReceipt: true,
-      });
-      return `#${pending.id} landed_unverified (receipt ${short(receipt)} not on chain)`;
+      return settle(
+        "landed_unverified",
+        { invalidReceipt: true },
+        `#${pending.id} landed_unverified (receipt ${short(receipt)} not on chain)`,
+      );
     }
+
     const verdict = verifyLanded(signedOf(pending), outcome);
     try {
       if (verdict.state === "confirmed") {
-        await ledger.resolve(pending.id, "confirmed", { txHash: receipt });
-        return `#${pending.id} confirmed on chain (${short(receipt)})`;
+        return await settle(
+          "confirmed",
+          { txHash: receipt },
+          `#${pending.id} confirmed on chain (${short(receipt)})`,
+        );
       }
       if (verdict.state === "failed") {
-        await ledger.resolve(pending.id, "failed", {
-          txHash: receipt,
-          rejectTag: verdict.rejectTag,
-        });
-        return `#${pending.id} failed on chain: ${verdict.rejectTag}`;
+        return await settle(
+          "failed",
+          { txHash: receipt, rejectTag: verdict.rejectTag },
+          `#${pending.id} failed on chain: ${verdict.rejectTag}`,
+        );
       }
       // A mismatch discredits the RECEIPT, not the chain: not proof of "foreign".
-      await ledger.resolve(pending.id, "landed_unverified", {
-        invalidReceipt: true,
-      });
-      return `#${pending.id} landed_unverified (receipt didn't match what Guard signed)`;
+      return await settle(
+        "landed_unverified",
+        { invalidReceipt: true },
+        `#${pending.id} landed_unverified (receipt didn't match what Guard signed)`,
+      );
     } catch (err) {
       if (uniqueViolation(err) !== "payments_tx_hash_uq") throw err;
-      await ledger.resolve(pending.id, "landed_unverified", {
-        invalidReceipt: true,
-      });
-      return `#${pending.id} landed_unverified (receipt already used by another payment)`;
+      return settle(
+        "landed_unverified",
+        { invalidReceipt: true },
+        `#${pending.id} landed_unverified (receipt already used by another payment)`,
+      );
     }
   }
 
@@ -155,7 +179,7 @@ export function createPayService(deps: PayDeps) {
     facts: FinalizedFacts,
     note: Note,
     receipt?: string,
-  ) {
+  ): Promise<PayOutcome | null> {
     const state = classify({
       ourNonce: pending.nonce,
       finalNext: facts.finalNext,
@@ -186,14 +210,17 @@ export function createPayService(deps: PayDeps) {
           `ledger nonce ${pending.nonce}, chain ${facts.finalNext}`,
           true,
         );
-      case "expired":
-        await ledger.resolve(pending.id, "expired");
+      case "expired": {
+        const won = await ledger.resolve(pending.id, "expired");
         note(
           "previous",
           true,
-          `#${pending.id} expired by chain time; nonce ${pending.nonce} is free again`,
+          won
+            ? `#${pending.id} expired by chain time; nonce ${pending.nonce} is free again`
+            : `#${pending.id} already resolved by another writer`,
         );
         return null;
+      }
       case "landed":
         note("previous", true, await resolveLanded(pending, receipt));
         return null;
@@ -359,6 +386,104 @@ export function createPayService(deps: PayDeps) {
         paymentId: recorded.row.id.toString(),
         payload,
       });
+    },
+
+    /**
+     * POST /receipt: the agent reports its hash RIGHT AFTER settling.
+     * Guard checks it on chain now, so confirmations don't wait for the next /pay.
+     */
+    async reportReceipt(
+      receipt: string,
+    ): Promise<{ resolved: boolean; detail: string }> {
+      const agent = deps.signer.address;
+      const pending = await ledger.pendingFor(deps.network, agent);
+      if (!pending)
+        return {
+          resolved: false,
+          detail: "no pending payment to attach a receipt to",
+        };
+
+      const facts = await chain.readFinalizedFacts(
+        AccountAddress.fromBase58(agent),
+      );
+      switch (
+        classify({
+          ourNonce: pending.nonce,
+          finalNext: facts.finalNext,
+          finalizedTime: facts.finalizedTime,
+          ourExpiry: pending.expiry,
+        })
+      ) {
+        case "landed":
+          return {
+            resolved: true,
+            detail: await resolveLanded(pending, receipt),
+          };
+        case "expired": {
+          const won = await ledger.resolve(pending.id, "expired");
+          return {
+            resolved: won,
+            detail: won
+              ? `#${pending.id} expired (the receipt can't be for it)`
+              : `#${pending.id} already resolved`,
+          };
+        }
+        case "pending":
+          return {
+            resolved: false,
+            detail: `#${pending.id} not final yet: keep the receipt, send it with the next /pay`,
+          };
+        case "inconsistent":
+          return {
+            resolved: false,
+            detail: `ALARM: ledger nonce ${pending.nonce} is ahead of chain ${facts.finalNext}`,
+          };
+      }
+    },
+
+    /**
+     * One reconciler pass (the server runs it every 30 s). Resolves what the chain has
+     * decided, WITHOUT a receipt:
+     *   expired → resolved immediately (no receipt is coming)
+     *   landed  → resolved only after a grace period, so the agent's receipt can win first
+     *   pending → left alone;  inconsistent → reported, never "fixed"
+     */
+    async reconcileOnce(graceSeconds = 120n): Promise<string[]> {
+      const agent = deps.signer.address;
+      const pending = await ledger.pendingFor(deps.network, agent);
+      if (!pending) return []; // the common case: one database query, no chain reads
+
+      const facts = await chain.readFinalizedFacts(
+        AccountAddress.fromBase58(agent),
+      );
+      switch (
+        classify({
+          ourNonce: pending.nonce,
+          finalNext: facts.finalNext,
+          finalizedTime: facts.finalizedTime,
+          ourExpiry: pending.expiry,
+        })
+      ) {
+        case "expired": {
+          const won = await ledger.resolve(pending.id, "expired");
+          return won
+            ? [`#${pending.id} expired by chain time; budget released`]
+            : [];
+        }
+        case "landed": {
+          const ageSeconds =
+            deps.nowSeconds() -
+            BigInt(Math.floor(pending.createdAt.getTime() / 1000));
+          if (ageSeconds < graceSeconds) return []; // the agent's receipt gets the first chance
+          return [await resolveLanded(pending)]; // no receipt came: landed_unverified, still counts as spent
+        }
+        case "inconsistent":
+          return [
+            `ALARM: ledger nonce ${pending.nonce} is ahead of chain ${facts.finalNext}`,
+          ];
+        case "pending":
+          return [];
+      }
     },
   };
 }

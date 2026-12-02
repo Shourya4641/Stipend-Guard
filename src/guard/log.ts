@@ -30,3 +30,13 @@ export function logMandate(ok: boolean, text: string): void {
     `\n${bold("[guard] /mandate")} ${ok ? green(text) : yellow(text)}`,
   );
 }
+
+export function logSettle(
+  source: "receipt" | "reconciler",
+  detail: string,
+): void {
+  const alarm = detail.startsWith("ALARM");
+  console.log(
+    `${bold(`[guard] ${source}`)} ${alarm ? red(detail) : green(detail)}`,
+  );
+}

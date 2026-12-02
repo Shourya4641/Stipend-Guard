@@ -115,6 +115,7 @@ function service(over: Partial<PayDeps> = {}) {
         return { ok: true, tokenId: 1586 };
       },
     },
+    network: NET,
     ...over,
   });
 }
@@ -300,5 +301,79 @@ describe("pay: payee identity (step 5b)", () => {
   test("payees 'any' -> the payee check is never called", async () => {
     await service().pay({ terms }); // the default mandate has payees: "any"
     assert.equal(payeeCalls.length, 0);
+  });
+});
+
+describe("receipts and the reconciler", () => {
+  const ago = (s: bigint) => new Date(Number(NOW - s) * 1000);
+
+  test("/receipt right after landing -> confirmed immediately", async () => {
+    await seed({ nonce: 7n, state: "pending" });
+    facts.finalNext = 8n;
+    outcomes[H] = matching;
+    const r = await service().reportReceipt(H);
+    assert.equal(r.resolved, true);
+    const [row] = await rows();
+    assert.equal(row!.state, "confirmed");
+    assert.equal(row!.txHash, H);
+  });
+
+  test("/receipt while the payment isn't final yet -> nothing resolved, row still pending", async () => {
+    await seed({ nonce: 7n, state: "pending", expiry: NOW + 100n });
+    const r = await service().reportReceipt(H);
+    assert.equal(r.resolved, false);
+    assert.equal((await rows())[0]!.state, "pending");
+  });
+
+  test("reconciler: an EXPIRED payment is resolved immediately", async () => {
+    await seed({ nonce: 7n, state: "pending", expiry: NOW - 10n });
+    assert.equal((await service().reconcileOnce()).length, 1);
+    assert.equal((await rows())[0]!.state, "expired");
+  });
+
+  test("reconciler: a LANDED payment inside the grace period is left for the agent's receipt", async () => {
+    await seed({ nonce: 7n, state: "pending", createdAt: ago(10n) });
+    facts.finalNext = 8n;
+    assert.deepEqual(await service().reconcileOnce(), []);
+    assert.equal((await rows())[0]!.state, "pending");
+  });
+
+  test("reconciler: a LANDED payment past the grace period -> landed_unverified (still counts as spent)", async () => {
+    await seed({ nonce: 7n, state: "pending", createdAt: ago(600n) });
+    facts.finalNext = 8n;
+    await service().reconcileOnce();
+    assert.equal((await rows())[0]!.state, "landed_unverified");
+  });
+
+  test("reconciler: nothing pending -> no chain reads at all", async () => {
+    let chainReads = 0;
+    const svc = service({
+      chain: {
+        readFinalizedFacts: async () => {
+          chainReads++;
+          return facts;
+        },
+        readOutcome: async () => matching,
+        tokenDecimals: async () => 6,
+      },
+    });
+    assert.deepEqual(await svc.reconcileOnce(), []);
+    assert.equal(chainReads, 0);
+  });
+
+  test("RACE: /receipt and the reconciler on the same payment -> exactly ONE resolution", async () => {
+    await seed({ nonce: 7n, state: "pending", createdAt: ago(600n) });
+    facts.finalNext = 8n;
+    outcomes[H] = matching;
+    const svc = service();
+    const [receipt, recon] = await Promise.all([
+      svc.reportReceipt(H),
+      svc.reconcileOnce(),
+    ]);
+    const [row] = await rows();
+    assert.ok(["confirmed", "landed_unverified"].includes(row!.state));
+    // The loser says so, instead of claiming it resolved something.
+    const said = [receipt.detail, ...recon].join(" | ");
+    assert.match(said, /already resolved/);
   });
 });

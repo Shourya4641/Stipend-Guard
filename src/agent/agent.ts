@@ -130,6 +130,12 @@ console.log(
   green(bold(`\n[agent] Guard signed payment #${decision.paymentId}`)),
 );
 
+// Demo/test switch: simulate an agent that crashes after Guard signs, before paying.
+if (process.env.ABANDON) {
+  console.log(dim("[agent] ABANDON set: stopping before paying the seller"));
+  process.exit(0);
+}
+
 // ── 3. Hand Guard's signed payload to the seller.
 say("→", "paying the seller with Guard's signed payload");
 const payload = {
@@ -148,8 +154,17 @@ const settle = settleRaw
   : null;
 say("←", `${paid.status} ${await paid.text()}`);
 
-// ── 4. Keep the receipt; Guard will verify it against the chain next time.
+// ── 4. Report the receipt to Guard NOW, and keep it as a fallback for the next /pay.
 if (settle?.transaction) {
   fs.writeFileSync(STATE, JSON.stringify({ lastReceipt: settle.transaction }));
   console.log(dim(`     receipt: ${EXPLORER}/${settle.transaction}`));
+  say("→", "reporting the receipt to Guard");
+  const ack = await fetch(`${GUARD}/receipt`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ receipt: settle.transaction }),
+  });
+  const ackShape = z.object({ resolved: z.boolean(), detail: z.string() });
+  const r = ackShape.safeParse(await ack.json().catch(() => undefined));
+  say("←", `Guard: ${r.success ? r.data.detail : `HTTP ${ack.status}`}`);
 }
