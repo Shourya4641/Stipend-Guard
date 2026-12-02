@@ -4,7 +4,7 @@
  * ORDERING RULE: recordIntent() runs BEFORE Guard signs. No row means Guard
  * never signed it. A pending row means it might land: reconcile, never re-sign.
  */
-import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql, desc } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import * as schema from "./schema";
 import { payments, type NewPayment, type PaymentRow } from "./schema";
@@ -152,6 +152,20 @@ export function createLedger(db: LedgerDb) {
           ),
         );
       return row?.total ?? 0n;
+    },
+
+    /** The owner's statement: this agent's most recent payments, newest first. */
+    async recent(
+      network: string,
+      sender: string,
+      limit = 50,
+    ): Promise<PaymentRow[]> {
+      return db
+        .select()
+        .from(payments)
+        .where(and(eq(payments.network, network), eq(payments.sender, sender)))
+        .orderBy(desc(payments.id))
+        .limit(limit);
     },
   };
 }

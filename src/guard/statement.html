@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stipend Guard: statement</title>
+    <style>
+      :root {
+        --bg: #0f1115;
+        --panel: #171a21;
+        --line: #272b35;
+        --text: #e7e9ee;
+        --dim: #8b92a3;
+        --ok: #3fb950;
+        --warn: #d29922;
+        --risk: #f85149;
+        --accent: #58a6ff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        padding: 2rem 1rem;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+      }
+      .wrap {
+        max-width: 1000px;
+        margin: 0 auto;
+      }
+      .panel {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 1rem 1.2rem;
+        margin-bottom: 1rem;
+      }
+      h1 {
+        font-size: 1.4rem;
+        margin: 0 0 0.3rem;
+      }
+      h2 {
+        font-size: 0.78rem;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--dim);
+        margin: 0 0 0.7rem;
+      }
+      .dim {
+        color: var(--dim);
+      }
+      .mono {
+        font-family: ui-monospace, monospace;
+        font-size: 0.82rem;
+      }
+      .bar {
+        height: 7px;
+        background: #11141a;
+        border-radius: 4px;
+        overflow: hidden;
+        margin: 0.4rem 0 0.9rem;
+      }
+      .bar > span {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.86rem;
+      }
+      th {
+        text-align: left;
+        color: var(--dim);
+        font-weight: 500;
+        padding: 0.4rem;
+        border-bottom: 1px solid var(--line);
+      }
+      td {
+        padding: 0.45rem 0.4rem;
+        border-bottom: 1px solid #1d2129;
+        vertical-align: top;
+      }
+      .pill {
+        padding: 0.1rem 0.5rem;
+        border-radius: 20px;
+        font-size: 0.74rem;
+        font-weight: 600;
+      }
+      .confirmed {
+        background: rgba(63, 185, 80, 0.15);
+        color: var(--ok);
+      }
+      .pending,
+      .landed_unverified {
+        background: rgba(210, 153, 34, 0.15);
+        color: var(--warn);
+      }
+      .failed,
+      .foreign {
+        background: rgba(248, 81, 73, 0.15);
+        color: var(--risk);
+      }
+      .expired {
+        background: rgba(139, 146, 163, 0.15);
+        color: var(--dim);
+      }
+      a {
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <h1>Stipend Guard: owner statement</h1>
+      <p class="dim">
+        What your agent spent, under which mandate, with proof on chain.
+        Refreshes every 5 s.
+      </p>
+
+      <div class="panel">
+        <h2>Active mandate</h2>
+        <div id="mandate" class="dim">loading…</div>
+      </div>
+      <div class="panel">
+        <h2>Spend window</h2>
+        <div id="windows" class="dim">loading…</div>
+      </div>
+      <div class="panel">
+        <h2>Payments</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>State</th>
+              <th>Amount</th>
+              <th>Payee</th>
+              <th>Nonce</th>
+              <th>Receipt</th>
+              <th>Mandate</th>
+            </tr>
+          </thead>
+          <tbody id="payments">
+            <tr>
+              <td colspan="7" class="dim">loading…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <script type="module">
+      const $ = (id) => document.getElementById(id);
+      const short = (s, n = 8) => (s ? `${s.slice(0, n)}…` : "—");
+      const esc = (s) =>
+        String(s).replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+
+      async function refresh() {
+        try {
+          const s = await (await fetch("/statement.json")).json();
+
+          $("mandate").innerHTML = s.mandate
+            ? `<div>v${s.mandate.version} · payees: <b>${esc(s.mandate.payees)}</b> · window ${Number(s.mandate.windowSeconds) / 60} min ·
+           valid until ${new Date(Number(s.mandate.validUntil) * 1000).toLocaleString()}</div>
+         <div class="mono dim">owner ${esc(s.mandate.owner)} · sha256 ${short(s.mandate.sha256, 16)}</div>
+         <div class="mono">${s.mandate.assets.map((a) => `${esc(a.asset)}: ≤ ${a.maxPerPayment} per payment, ≤ ${a.windowCap} per window`).join("<br>")}</div>`
+            : `<span style="color:var(--risk)">No owner-signed mandate: every payment is refused.</span> <a href="/owner">Sign one</a>`;
+
+          $("windows").innerHTML = s.windows.length
+            ? s.windows
+                .map((w) => {
+                  const pct = Math.min(
+                    100,
+                    (Number(w.spent) / Number(w.cap)) * 100,
+                  );
+                  return `<div class="mono">${esc(w.asset)}: ${w.spent} / ${w.cap}</div><div class="bar"><span style="width:${pct}%"></span></div>`;
+                })
+                .join("")
+            : "—";
+
+          $("payments").innerHTML = s.payments.length
+            ? s.payments
+                .map(
+                  (p) => `<tr>
+          <td class="dim">${new Date(p.createdAt).toLocaleTimeString()}</td>
+          <td><span class="pill ${esc(p.state)}">${esc(p.state)}</span>${p.invalidReceipt ? " ⚠ invalid receipt" : ""}${p.rejectTag ? ` <span class="dim">${esc(p.rejectTag)}</span>` : ""}</td>
+          <td class="mono">${p.amount} ${esc(p.asset)}</td>
+          <td class="mono">${short(p.recipient)}</td>
+          <td class="mono">${p.nonce}</td>
+          <td>${p.explorerUrl ? `<a href="${esc(p.explorerUrl)}" target="_blank" rel="noopener">${short(p.txHash, 10)}</a>` : "—"}</td>
+          <td class="mono dim">${short(p.mandateSha256)}</td>
+        </tr>`,
+                )
+                .join("")
+            : `<tr><td colspan="7" class="dim">No payments yet.</td></tr>`;
+        } catch (e) {
+          $("mandate").textContent = `Cannot reach Guard: ${e.message}`;
+        }
+      }
+      await refresh();
+      setInterval(refresh, 5000);
+    </script>
+  </body>
+</html>

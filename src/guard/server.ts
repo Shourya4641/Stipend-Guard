@@ -15,6 +15,7 @@ import { loadGuardSigner } from "./signer";
 import { createMandateService } from "./mandates";
 import { createPayeeChecker } from "./payee";
 import { createPayService } from "./pay";
+import { createStatement } from "./statement";
 import { createApp } from "./app";
 
 dotenv.config();
@@ -35,6 +36,16 @@ const mandates = createMandateService({
   network: config.NETWORK,
   guardId: config.GUARD_ID,
   nowSeconds,
+});
+
+const ledger = createLedger(db as never);
+const statement = createStatement({
+  ledger,
+  mandates,
+  agent: signer.address,
+  network: config.NETWORK,
+  nowSeconds,
+  explorer: "https://ccdexplorer.io/testnet",
 });
 
 // Re-verify the stored mandate. Identical text is accepted again as "same".
@@ -71,11 +82,13 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
   });
 }
 
-createApp({ pay, mandates, defaultOwner: config.OWNER_ADDRESS }).listen(
-  config.PORT,
-  () => {
-    console.log(
-      `[guard] listening on :${config.PORT}, signing for agent ${signer.address}`,
-    );
-  },
-);
+createApp({
+  pay,
+  mandates,
+  statement,
+  defaultOwner: config.OWNER_ADDRESS,
+}).listen(config.PORT, () => {
+  console.log(
+    `[guard] listening on :${config.PORT}, signing for agent ${signer.address}`,
+  );
+});

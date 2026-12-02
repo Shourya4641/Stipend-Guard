@@ -300,3 +300,16 @@ describe("spentSince", () => {
     );
   });
 });
+
+describe("recent", () => {
+  test("this agent's payments only, newest first", async () => {
+    await seed({ nonce: 7n, state: "confirmed", txHash: "h1" });
+    await seed({ nonce: 8n, state: "pending" });
+    await seed({ sender: "agent-2", nonce: 7n, state: "pending" });
+    const rows = await ledger.recent(NETWORK, "agent-1");
+    assert.deepEqual(
+      rows.map((r) => r.nonce),
+      [8n, 7n],
+    );
+  });
+});

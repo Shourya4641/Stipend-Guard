@@ -29,6 +29,7 @@ export function createApp(deps: {
   pay: PayService["pay"];
   mandates: MandateService;
   defaultOwner: string;
+  statement: () => Promise<unknown>;
 }) {
   const app = express();
   app.use(express.json());
@@ -79,6 +80,20 @@ export function createApp(deps: {
   /** The owner's signing page, and the text it pre-fills. */
   const here = path.dirname(fileURLToPath(import.meta.url));
   app.get("/owner", (_req, res) => res.sendFile(path.join(here, "owner.html")));
+
+  /** Read-only. Testnet demo: no auth. Before mainnet, this needs the owner to log in. */
+  app.get("/statement.json", async (_req, res, next) => {
+    try {
+      res.json(await deps.statement());
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  app.get("/owner/statement", (_req, res) =>
+    res.sendFile(path.join(here, "statement.html")),
+  );
+  
   app.get("/owner/template", (_req, res) =>
     res.type("text/plain").send(deps.mandates.template(deps.defaultOwner)),
   );
