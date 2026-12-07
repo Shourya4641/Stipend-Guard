@@ -12,21 +12,52 @@ import { paymentMiddleware, x402ResourceServer } from "@x402/express";
 import { HTTPFacilitatorClient } from "@x402/core/server";
 import { ExactConcordiumScheme } from "@x402/concordium/exact/server";
 
+// `||`, not `??`: an empty variable in .env (e.g. `SELLER_PAY_TO=`) falls back to the default.
 const NETWORK = "ccd:4221332d34e1694168c2a0c0b3fd0f27"; // Concordium testnet
 const FACILITATOR =
-  process.env.FACILITATOR_URL ?? "https://ccd-facilitator.fizzl.eu/";
-const PRICE = { amount: "1000", asset: process.env.SELLER_ASSET ?? "hh-WRNT" };
+  process.env.FACILITATOR_URL || "https://ccd-facilitator.fizzl.eu/";
+const PRICE = { amount: "1000", asset: process.env.SELLER_ASSET || "hh-WRNT" };
 
 /** The real seller's Agent Registry badge (token 1586). The look-alike copies it. */
-const REAL_BADGE = process.env.SELLER_BADGE ?? "JyP9Uq9kuhRKWSBkjvnVn";
+const REAL_BADGE = process.env.SELLER_BADGE || "JyP9Uq9kuhRKWSBkjvnVn";
 const REAL_PAY_TO =
-  process.env.SELLER_PAY_TO ??
+  process.env.SELLER_PAY_TO ||
   "4G4EM5rGSLTLQefE26AdUYiZrFp8FCGhkEeTMJVJmDAYBVNpTq";
 const LOOKALIKE_PAY_TO =
-  process.env.LOOKALIKE_PAY_TO ??
+  process.env.LOOKALIKE_PAY_TO ||
   "3Y7Doqc3JMtc6AQghCowG59hSBUQAB5LZPDkL4aoiijPa4w4xe";
 
 const dim = (s: string) => `\x1b[2m${s}\x1b[0m`;
+
+/**
+ * One facilitator client, shared by both sellers. Its verify/settle answers are
+ * printed, so a refusal shows the facilitator's REAL reason instead of the
+ * generic "invalid_payload" the middleware sends back to the buyer.
+ * (Assumes the client exposes verify() and settle(), as an x402 facilitator client does.)
+ */
+function createLoggingFacilitator(url: string) {
+  const client = new HTTPFacilitatorClient({ url });
+  for (const method of ["verify", "settle"] as const) {
+    const real = (client as any)[method]?.bind(client);
+    if (typeof real !== "function") {
+      console.log(dim(`[facilitator] no ${method}() method to log`));
+      continue;
+    }
+    (client as any)[method] = async (...args: unknown[]) => {
+      try {
+        const result = await real(...args);
+        console.log(`[facilitator ${method}]`, JSON.stringify(result));
+        return result;
+      } catch (err) {
+        console.log(`[facilitator ${method}] THREW:`, (err as Error).message);
+        throw err;
+      }
+    };
+  }
+  return client;
+}
+
+const facilitator = createLoggingFacilitator(FACILITATOR);
 
 function createSeller(opts: {
   name: string;
@@ -35,6 +66,7 @@ function createSeller(opts: {
 }) {
   const app = express();
 
+  // One line per request, so the video shows the seller's side too.
   app.use((req, _res, next) => {
     const paying = req.header("payment-signature")
       ? "with payment"
@@ -61,9 +93,10 @@ function createSeller(opts: {
           mimeType: "application/json",
         },
       },
-      new x402ResourceServer(
-        new HTTPFacilitatorClient({ url: FACILITATOR }),
-      ).register(NETWORK, new ExactConcordiumScheme()),
+      new x402ResourceServer(facilitator).register(
+        NETWORK,
+        new ExactConcordiumScheme(),
+      ),
     ),
   );
 

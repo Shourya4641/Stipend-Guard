@@ -17,5 +17,4 @@ COPY src ./src
 # The agent keeps its last receipt here (a named volume in compose).
 RUN mkdir -p /state && chown node:node /state
 
-ENV NODE_ENV=production
 USER node
