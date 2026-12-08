@@ -3,7 +3,7 @@
 **An accountable spending layer for AI agents on Concordium.** The agent can buy things with x402, but it **cannot sign a payment itself**. Every payment is checked by Guard against a spending mandate **signed by the agent's identity-verified owner**, paid only to **registered, verified payees**, recorded **before** it is signed, and proven against the chain afterwards.
 
 > Built solo for the Encode × Concordium **"Make your Agents Accountable"** hackathon (November–December 2026).
-> Repository: `<REPO_URL>` · Demo video: `<VIDEO_URL>`
+> Repository: [Stipend-Guard](<https://github.com/Shourya4641/Stipend-Guard>) · Demo video: [Stipend-Guard Demo Video](<https://youtu.be/C8A-IpigevQ>)
 
 ---
 
@@ -51,7 +51,7 @@ There are three levels, from five minutes with no setup to the full flow on your
 ### Level 1: run the tests (no accounts, no network)
 
 ```bash
-git clone <REPO_URL> && cd stipend-guard
+git clone https://github.com/Shourya4641/Stipend-Guard && cd Stipend-Guard
 npm install
 npm test            # 152 tests
 npm run typecheck
@@ -64,15 +64,17 @@ The ledger and mandate tests apply the project's **real migrations** to PGlite (
 Both agents are registered in the testnet Agent Registry. Anyone can check them:
 
 ```bash
-# Guard's agent (token 1544) and the demo seller (token 1586): expect "badge_valid": true
+# Guard's agent (token 1544) and the demo seller (token 1586): expect "badge_valid": true and "issues": []
 curl -s https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9U3BXncULfCD3cgxTN
 curl -s https://agent-registry-mcp.concordium.com/v1/check-badge/JyP9Uq9kuhRKWSBkjvnVn
 
-# The seller's registered payment wallet: expect 4G4EM5rG… (the address Guard checks payTo against)
+# The seller's registered payment wallet: expect 4G4EM5rG… (the same lookup Guard does before it signs)
 curl -s -X POST https://agent-registry-mcp.concordium.com/mcp \
   -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_agent_wallet","arguments":{"network":"testnet","token_id":1586}}}'
 ```
+
+Each agent card is pinned on chain by its SHA-256 (`hash_matches_on_chain: true` in the response), so editing the hosted card would break the badge.
 
 The payment transactions in [Proof on Concordium testnet](#proof-on-concordium-testnet) open on CCDExplorer: each shows the agent as sender, the facilitator as sponsor (the agent pays no fee) and the transfer to the registered seller.
 
@@ -96,7 +98,7 @@ You run Guard, the two demo sellers and the agent on your machine. Payments sett
 #### Step 1: configure
 
 ```bash
-git clone <REPO_URL> && cd stipend-guard
+git clone https://github.com/Shourya4641/Stipend-Guard && cd Stipend-Guard
 mkdir -p secrets
 cp /path/to/<your-agent-account>.export secrets/agent.export   # never committed, never baked into an image
 cp .env.example .env
@@ -151,7 +153,7 @@ Open **http://localhost:3100/owner/statement** in another tab and keep it visibl
 | # | Command | What you should see |
 |---|---|---|
 | 1 | `docker compose run --rm agent` | Guard's reasoning (mandate ✓, chain ✓, policy ✓, payee ✓, build ✓, record ✓, sign ✓), the seller returns 200, and **`Guard: #1 confirmed on chain`**. A CCDExplorer link is printed. In the seller's log (`docker compose logs -f seller`), the facilitator's verdict shows `"isValid":true` and recognises the payer as registered agent **1544**. |
-| 2 | `docker compose run --rm -e SELLER_URL=http://seller:4022/weather agent` | **`REFUSED: payee_wallet_mismatch`**: the look-alike copied the real badge, but that badge's wallet is not its `payTo`. **No ledger row**, nothing signed. |
+| 2 | `docker compose run --rm -e SELLER_URL=http://seller:4022/weather agent` | **`REFUSED: payee_wallet_mismatch`**: the look-alike copied the real badge, but that badge's wallet is not its `payTo`. **No ledger row**, nothing signed. The refusal's `detail` names both addresses: the badge's wallet (`4G4EM5rG…`) and the requested `payTo`. By default the look-alike's `payTo` is the author's own owner account (`3Y7Doqc3…`, override with `LOOKALIKE_PAY_TO`), not a third party's. |
 | 3 | `docker compose run --rm -e ABANDON=1 agent` | Guard signs, then the agent "crashes" before paying. The row shows `pending`. About 5½ minutes later Guard logs **`reconciler #… expired by chain time; budget released`** and the row turns `expired` by itself. |
 | 4 | `docker compose run --rm agent` (right after 3) | The new payment **reuses the expired payment's nonce** (see the `build` line) and is confirmed. |
 | 5 | Repeat scenario 1 until the window total would pass 5000 | **`REFUSED: window_cap`**, marked "may succeed later": budget returns as payments age out of the 1-hour window. |
@@ -253,7 +255,7 @@ Three paths resolve payments, all through the same code: the agent's `POST /rece
 
 ## What Stipend didn't cover
 
-Stipend Guard grew out of [Stipend](<STIPEND_REPO_URL>), my earlier Solana x402 project (spend-limited agent wallets with failure-safe settlement). When this hackathon came up, I wanted to build on x402 again and close the gaps Stipend had listed for itself, then add the accountability layer it never had.
+Stipend Guard grew out of [Stipend](<https://github.com/Shourya4641/Stipend>), my earlier Solana x402 project (spend-limited agent wallets with failure-safe settlement). When this hackathon came up, I wanted to build on x402 again and close the gaps Stipend had listed for itself, then add the accountability layer it never had.
 
 | Stipend's gap | In Stipend Guard |
 |---|---|
@@ -322,7 +324,7 @@ drizzle/      SQL migrations (the real definition of the database).
 
 ## Credits
 
-- **[Stipend](<STIPEND_REPO_URL>):** my earlier Solana x402 project; its five-state settlement model, intent-before-broadcast ledger and spend-window logic are the foundation this project builds on.
+- **[Stipend](<https://github.com/Shourya4641/Stipend>):** my earlier Solana x402 project; its five-state settlement model, intent-before-broadcast ledger and spend-window logic are the foundation this project builds on.
 - **The independent Concordium x402 facilitator** by **Fizzl13** ([`concordium-facilitator`](https://github.com/Fizzl13/x402-examples)), used to verify, sponsor and settle every payment on testnet, and whose identity checks and documentation clarified how sellers advertise their agents.
 - **The x402 Foundation** and the **`@x402/concordium`** package (client, server and facilitator for Concordium's sponsored transactions).
 - **Concordium:** `@concordium/web-sdk`, the Agent Registry contracts, Agent Card format, MCP service and documentation.
