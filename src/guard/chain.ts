@@ -143,12 +143,8 @@ export function createChainReader(client: NodeClient) {
       };
     },
 
-    /**
-     * Look up a reported hash (an untrusted hint from the agent).
-     * Any error currently THROWS. Known gap: NOT_FOUND is an ANSWER (a bad
-     * receipt), not an accident, and will be handled when verifyLanded is
-     * reworked on top of the ledger.
-     */
+    /** Look up a reported hash (an untrusted hint from the agent). Any error throws;
+     *  the caller (pay.ts) treats NOT_FOUND as a bad receipt, not an accident. */
     async readOutcome(hash: string): Promise<OnChainOutcome> {
       const status = await client.getBlockItemStatus(
         TransactionHash.fromHexString(hash),

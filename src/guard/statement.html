@@ -187,7 +187,7 @@
 
     <script type="module">
       const $ = (id) => document.getElementById(id);
-      const short = (s, n = 8) => (s ? `${s.slice(0, n)}…` : "—");
+      const short = (s, n = 8) => (s ? `${esc(String(s).slice(0, n))}…` : "—");
       const esc = (s) =>
         String(s).replace(
           /[&<>"]/g,
